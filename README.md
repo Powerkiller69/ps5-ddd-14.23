@@ -1,5 +1,13 @@
 # PS5 DDD - turnOffBdDrive Patch
 
+
+**important note:**
+**currently only enables the disc drive**
+**use this as a base code to keep the drive from shutting down**
+
+**movie and games support are WIP**
+
+
 **Version:** 0.1.20
 **Platform:** PlayStation 5
 **Target firmware:** 13.60.0
