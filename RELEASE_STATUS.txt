@@ -1,0 +1,5 @@
+PS5 DDD v0.1.20 — source package
+Native C payload source and Makefile; not a precompiled ELF.
+PATCH_ENABLED=0. No process-memory write backend is included.
+Prospero SDK build and PS5 runtime test have not been performed in this environment.
+By unofficial_rd
