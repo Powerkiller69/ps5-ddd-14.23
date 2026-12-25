@@ -1,0 +1,126 @@
+diff --git a/config/target.h b/config/target.h
+index 608312f..e9ceb38 100644
+--- a/config/target.h
++++ b/config/target.h
+@@ -2,13 +2,23 @@
+ #define DDD_TARGET_H
+ #include <stdint.h>
+ 
+-#define DDD_EXPECTED_FW       0x13600000u      /* 13.60 */
+ #define DDD_FUNCTION_NAME     "turnOffBdDrive"
+-#define DDD_FUNCTION_RVA      UINT64_C(0x3BC190)
+ #define DDD_DEBUG_HOST        "192.168.2.55"
+ #define DDD_DEBUG_PORT        744
+ 
+ #define DDD_PATCH_ENABLED     1
+ #define DDD_PATCH_VALUE       0x90C3C031u
+ 
+-#endif
+\ No newline at end of file
++/* RVA of turnOffBdDrive inside SceShellCore, per firmware.
++ * 13.60 is verified on a retail console.
++ * 14.23 is NOT known yet: 0 means "not set" and the payload refuses to write.
++ * After deriving it from a dump of your own 14.23 SceShellCore, build with:
++ *   make DDD_RVA_1423=0x3b8xxx
++ */
++#define DDD_RVA_1360          UINT64_C(0x3BC190)
++
++#ifndef DDD_RVA_1423
++#define DDD_RVA_1423          UINT64_C(0)
++#endif
++
++#endif
+diff --git a/src/main.c b/src/main.c
+index 4d65cb1..20a18c8 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -49,9 +49,11 @@
+ #define SM_KSTUFF_CAP_TROPHY     (1u << 1)
+ 
+ typedef struct {
++    uint32_t fw_key;       /* normalized firmware key, e.g. 0x14230000 */
+     uint16_t firmware;
+     const char *name;
+-    uint32_t sysdir_off;
++    uint64_t function_rva; /* turnOffBdDrive RVA; 0 = not derived yet */
++    uint32_t sysdir_off;   /* kstuff-lite/ng ShellCore patch sites */
+     uint8_t  sysdir_len;
+     uint8_t  sysdir_sig[CAP_SIG_MAX];
+     uint32_t trophy_off;
+@@ -61,14 +63,28 @@ typedef struct {
+ 
+ static const shellcore_cap_row_t g_cap_rows[] = {
+     {
+-        .firmware   = 0x1360,
+-        .name       = "13.60",
+-        .sysdir_off = 0x69C6CAu,
+-        .sysdir_len = 2,
+-        .sysdir_sig = { 0x66, 0x90 },
+-        .trophy_off = 0xBE214Au,
+-        .trophy_len = 1,
+-        .trophy_sig = { 0xEB },
++        .fw_key       = 0x13600000u,
++        .firmware     = 0x1360,
++        .name         = "13.60",
++        .function_rva = DDD_RVA_1360,
++        .sysdir_off   = 0x69C6CAu,
++        .sysdir_len   = 2,
++        .sysdir_sig   = { 0x66, 0x90 },
++        .trophy_off   = 0xBE214Au,
++        .trophy_len   = 1,
++        .trophy_sig   = { 0xEB },
++    },
++    {
++        .fw_key       = 0x14230000u,
++        .firmware     = 0x1423,
++        .name         = "14.23",
++        .function_rva = DDD_RVA_1423,
++        .sysdir_off   = 0x6995BAu,   /* kstuff-ng 14_23.h */
++        .sysdir_len   = 2,
++        .sysdir_sig   = { 0x66, 0x90 },
++        .trophy_off   = 0xBF366Au,   /* kstuff-ng 14_23.h */
++        .trophy_len   = 1,
++        .trophy_sig   = { 0xEB },
+     },
+ };
+ 
+@@ -439,14 +455,23 @@ static int target_in_exec_map(const map_record_t *maps, uint32_t n, uint64_t tar
+ 
+ int main(void) {
+     uint32_t fw = kernel_get_fw_version();
++    const shellcore_cap_row_t *fwrow;
+     klog_printf("[DDD] v0.1.20 native PS5 payload starting; PATCH_ENABLED=%d\n",
+                 DDD_PATCH_ENABLED);
+-    klog_printf("[DDD] firmware raw=0x%08x normalized=0x%08x expected=0x%08x\n",
+-                fw, fw & 0xFFFFFF00u, DDD_EXPECTED_FW);
+-    if ((fw & 0xFFFFFF00u) != DDD_EXPECTED_FW) {
++    klog_printf("[DDD] firmware raw=0x%08x normalized=0x%08x\n",
++                fw, fw & 0xFFFFFF00u);
++    fwrow = find_cap_row();
++    if (!fwrow) {
+         notify_user("DDD: unsupported firmware; check firmware version.");
+         return 10;
+     }
++    klog_printf("[DDD] firmware %.2s supported, rva=0x%llx\n",
++                fwrow->name, (unsigned long long)fwrow->function_rva);
++    if (fwrow->function_rva == 0) {
++        klog_printf("[DDD] rva for this firmware is not set; aborting before any write\n");
++        notify_user("DDD: RVA for this firmware not set. Dump SceShellCore, then rebuild.");
++        return 18;
++    }
+ 
+     int fd = connect_debugger();
+     if (fd < 0) {
+@@ -476,8 +501,10 @@ int main(void) {
+     }
+     klog_printf("[DDD] base=0x%llx\n", (unsigned long long)base);
+ 
+-    uint64_t target = base + DDD_FUNCTION_RVA;
+-    klog_printf("[DDD] target=0x%llx\n", (unsigned long long)target);
++    uint64_t target = base + fwrow->function_rva;
++    klog_printf("[DDD] target=0x%llx (base + 0x%llx)\n",
++                (unsigned long long)target,
++                (unsigned long long)fwrow->function_rva);
+ 
+     if (target_in_exec_map(maps, count, target) != 0) {
+         free(maps); close(fd);
